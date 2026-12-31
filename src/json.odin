@@ -1,12 +1,12 @@
 package main
 
-import "core:fmt"
-import "core:strings"
-import "core:slice"
-import "core:mem"
 import "core:c"
 import "core:encoding/json"
+import "core:fmt"
+import "core:mem"
 import "core:os"
+import "core:slice"
+import "core:strings"
 
 JSONState :: enum {
 	InvalidFile,
@@ -18,51 +18,50 @@ JSONState :: enum {
 
 TmpKey :: struct {
 	start: i64,
-	end: i64,
+	end:   i64,
 }
 
 JS_Sample :: struct {
-	node_id: i64,
+	node_id:   i64,
 	event_idx: i64,
 }
 
 SampleNode :: struct {
-	id: i64,
-	parent: i64,
-	name: u64,
+	id:       i64,
+	parent:   i64,
+	name:     u64,
 	is_other: bool,
 }
 
 ProfileState :: struct {
-	pid: u32,
-	tid: u32,
-	time: i64,
-	nodes: map[i64]SampleNode,
+	pid:      u32,
+	tid:      u32,
+	time:     i64,
+	nodes:    map[i64]SampleNode,
 	id_stack: Stack(JS_Sample),
 }
 
 JSONParser :: struct {
-	state: PS,
-	obj_map: KeyMap,
-	profiles: map[u64]ProfileState,
+	state:          PS,
+	obj_map:        KeyMap,
+	profiles:       map[u64]ProfileState,
 
 	// skippy state
 	got_first_char: bool,
-	skipper_objs: int,
+	skipper_objs:   int,
 }
 
 
 Node :: struct {
-	id: i64,
-	parent: i64,
+	id:        i64,
+	parent:    i64,
 	callFrame: struct {
-		lineNumber: i64,
+		lineNumber:   i64,
 		columnNumber: i64,
-		scriptId: i64,
-
-		codeType: string,
+		scriptId:     i64,
+		codeType:     string,
 		functionName: string,
-		url: string,
+		url:          string,
 	},
 }
 ChunkArgs :: struct {
@@ -119,12 +118,12 @@ Field :: struct {
 	name: string,
 	type: FieldType,
 }
-fields := [?]Field{ 
-	{"args", .Args}, 
-	{"dur", .Dur}, 
-	{"name", .Name}, 
+fields := [?]Field {
+	{"args", .Args},
+	{"dur", .Dur},
+	{"name", .Name},
 	{"pid", .Pid},
-	{"tid", .Tid}, 
+	{"tid", .Tid},
 	{"ts", .Ts},
 	{"ph", .Ph},
 	{"s", .S},
@@ -143,7 +142,7 @@ init_json_parser :: proc() -> JSONParser {
 	char_class[u8(',')] = .Comma
 
 	char_class[u8('-')] = .Primitive
-	for i : u8 = 0; i < 10; i += 1 {
+	for i: u8 = 0; i < 10; i += 1 {
 		char_class[u8('0') + i] = .Primitive
 	}
 	char_class[u8('t')] = .Primitive
@@ -151,12 +150,12 @@ init_json_parser :: proc() -> JSONParser {
 	char_class[u8('n')] = .Primitive
 	char_class[u8('.')] = .Primitive
 
-	jp := JSONParser{
-		obj_map = km_init(),
-		state = .Starting,
+	jp := JSONParser {
+		obj_map        = km_init(),
+		state          = .Starting,
 		got_first_char = false,
-		skipper_objs = 0,
-		profiles = make(map[u64]ProfileState),
+		skipper_objs   = 0,
+		profiles       = make(map[u64]ProfileState),
 	}
 
 	for field in fields {
@@ -166,73 +165,143 @@ init_json_parser :: proc() -> JSONParser {
 	return jp
 }
 
-dfa := [?][10]PS{
-	// Any,    ArrOpen, ArrClose,     
+dfa := [?][10]PS {
+	// Any,    ArrOpen, ArrClose,
 	// Quote,  ObjOpen, ObjClose,
 	// Escape, Colon,   Comma, Primitive
 
 	// starting
-	[?]PS{
-		PS.Starting, PS.ArrOpen, PS.ArrClose, 
-		PS.String,   PS.ObjOpen, PS.ObjClose, 
-		PS.Escape,   PS.Colon,   PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
 
 	// string
-	[?]PS{
-		PS.String,   PS.String, PS.String, 
-		PS.Starting, PS.String, PS.String, 
-		PS.Escape,   PS.String, PS.String, PS.String,
+	[?]PS {
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.Starting,
+		PS.String,
+		PS.String,
+		PS.Escape,
+		PS.String,
+		PS.String,
+		PS.String,
 	},
 
 	// escape
-	[?]PS{
-		PS.String, PS.String, PS.String, 
-		PS.String, PS.String, PS.String, 
-		PS.String, PS.String, PS.String, PS.String,
+	[?]PS {
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
+		PS.String,
 	},
 
 	// colon
-	[?]PS{
-		PS.Starting, PS.ArrOpen, PS.ArrClose, 
-		PS.String,   PS.ObjOpen, PS.ObjClose, 
-		PS.Escape,   PS.Colon,   PS.Comma,  PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
 
 	// []{}
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.String,   PS.ObjOpen,  PS.ObjClose, 
-		PS.Escape,   PS.Colon,    PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.String,   PS.ObjOpen,  PS.ObjClose, 
-		PS.Escape,   PS.Colon,    PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.String,   PS.ObjOpen,  PS.ObjClose, 
-		PS.Escape,   PS.Colon,    PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.String,   PS.ObjOpen,  PS.ObjClose, 
-		PS.Escape,   PS.Colon,    PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
 
 	// ,
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.String,   PS.ObjOpen,  PS.ObjClose, 
-		PS.Escape,   PS.Colon,    PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.String,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Escape,
+		PS.Colon,
+		PS.Comma,
+		PS.Primitive,
 	},
 
 	// -, ., 0-9, t, f, n
-	[?]PS{
-		PS.Starting, PS.ArrOpen,  PS.ArrClose, 
-		PS.Starting,  PS.ObjOpen,  PS.ObjClose, 
-		PS.Starting,  PS.Starting, PS.Comma, PS.Primitive,
+	[?]PS {
+		PS.Starting,
+		PS.ArrOpen,
+		PS.ArrClose,
+		PS.Starting,
+		PS.ObjOpen,
+		PS.ObjClose,
+		PS.Starting,
+		PS.Starting,
+		PS.Comma,
+		PS.Primitive,
 	},
 }
 
@@ -288,7 +357,12 @@ the_skipper :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> JSONState {
 
 		ch := chunk[chunk_pos(p)]
 		if ch != '{' && ch != '[' {
-			post_error(trace, "Your JSON file is invalid! got %c at pos %d, expected [ or {{", ch, real_pos(p))
+			post_error(
+				trace,
+				"Your JSON file is invalid! got %c at pos %d, expected [ or {{",
+				ch,
+				real_pos(p),
+			)
 			return .InvalidFile
 		}
 
@@ -305,7 +379,7 @@ the_skipper :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> JSONState {
 		ch := chunk[chunk_pos(p)]
 
 		switch ch {
-		case '"': 
+		case '"':
 			start := real_pos(p)
 
 			key, state := skip_string(trace, chunk)
@@ -315,7 +389,7 @@ the_skipper :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> JSONState {
 			}
 
 			kstart := key.start - chunk_start
-			kend   := key.end - chunk_start
+			kend := key.end - chunk_start
 			key_str := string(chunk[kstart:kend])
 			if jp.skipper_objs == 1 && key_str == "traceEvents" {
 				ret := eat_spaces(trace, chunk)
@@ -346,8 +420,10 @@ the_skipper :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> JSONState {
 				p.pos += 1
 				return .Finished
 			}
-		case '{': jp.skipper_objs += 1
-		case '}': jp.skipper_objs -= 1
+		case '{':
+			jp.skipper_objs += 1
+		case '}':
+			jp.skipper_objs -= 1
 		}
 	}
 
@@ -385,7 +461,12 @@ skip_to_start_or_end :: proc(trace: ^Trace, chunk: []u8) -> JSONState {
 	return .PartialRead
 }
 
-process_key_value :: proc(trace: ^Trace, ev: ^TempEvent, key: FieldType, value: string) -> bool #no_bounds_check {
+process_key_value :: proc(
+	trace: ^Trace,
+	ev: ^TempEvent,
+	key: FieldType,
+	value: string,
+) -> bool #no_bounds_check {
 	#partial switch key {
 	case .Name:
 		ev.id = in_get(&trace.intern, &trace.string_block, value)
@@ -397,43 +478,50 @@ process_key_value :: proc(trace: ^Trace, ev: ^TempEvent, key: FieldType, value: 
 
 		type_ch := value[0]
 		switch type_ch {
-		case 'X': ev.type = .Complete
-		case 'B': ev.type = .Begin
-		case 'E': ev.type = .End
-		case 'i': ev.type = .Instant
-		case 'I': ev.type = .Instant
-		case 'M': ev.type = .Metadata
-		case 'P': ev.type = .Sample
+		case 'X':
+			ev.type = .Complete
+		case 'B':
+			ev.type = .Begin
+		case 'E':
+			ev.type = .End
+		case 'i':
+			ev.type = .Instant
+		case 'I':
+			ev.type = .Instant
+		case 'M':
+			ev.type = .Metadata
+		case 'P':
+			ev.type = .Sample
 		}
-	case .Dur: 
+	case .Dur:
 		dur, ok := parse_f64(value)
 		if !ok {
 			post_error(trace, "Invalid duration!")
 			return false
 		}
 		ev.duration = i64(dur * 1000 * trace.stamp_scale)
-	case .Ts: 
+	case .Ts:
 		ts, ok := parse_f64(value)
 		if !ok {
 			post_error(trace, "Invalid timestamp!")
 			return false
 		}
 		ev.timestamp = i64(ts * 1000 * trace.stamp_scale)
-	case .Tid: 
+	case .Tid:
 		tid, ok := parse_u32(value)
 		if !ok {
 			post_error(trace, "Invalid tid!")
 			return false
 		}
 		ev.thread_id = tid
-	case .Pid: 
+	case .Pid:
 		pid, ok := parse_u32(value)
 		if !ok {
 			post_error(trace, "Invalid pid!")
 			return false
 		}
 		ev.process_id = pid
-	case .S: 
+	case .S:
 		if len(value) != 1 {
 			post_error(trace, "Invalid scope!")
 			return false
@@ -441,9 +529,12 @@ process_key_value :: proc(trace: ^Trace, ev: ^TempEvent, key: FieldType, value: 
 
 		scope_ch := value[0]
 		switch scope_ch {
-		case 'g': ev.scope = .Global
-		case 'p': ev.scope = .Process
-		case 't': ev.scope = .Thread
+		case 'g':
+			ev.scope = .Global
+		case 'p':
+			ev.scope = .Process
+		case 't':
+			ev.scope = .Thread
 		}
 	}
 
@@ -457,7 +548,12 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 	meta_str := in_getstr(&trace.string_block, ev.id)
 	profile_key := u64(ev.process_id) << 32 | u64(ev.thread_id)
 	if meta_str == "Profile" {
-		blob, err := json.parse_string(in_getstr(&trace.string_block, ev.args), json.DEFAULT_SPECIFICATION, false, context.temp_allocator)
+		blob, err := json.parse_string(
+			in_getstr(&trace.string_block, ev.args),
+			json.DEFAULT_SPECIFICATION,
+			false,
+			context.temp_allocator,
+		)
 		if err != nil {
 			post_error(trace, "Failed to parse args?")
 			return false
@@ -478,10 +574,10 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 		p_idx := setup_pid(trace, ev.process_id)
 		t_idx := setup_tid(trace, p_idx, ev.thread_id)
 
-		ps := ProfileState{
-			pid = ev.process_id,
-			tid = ev.thread_id,
-			time = i64(start_time_us * 1000 * trace.stamp_scale),
+		ps := ProfileState {
+			pid   = ev.process_id,
+			tid   = ev.thread_id,
+			time  = i64(start_time_us * 1000 * trace.stamp_scale),
 			nodes = make(map[i64]SampleNode, 16),
 		}
 		stack_init(&ps.id_stack)
@@ -493,7 +589,7 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 
 		profile, ok := &jp.profiles[profile_key]
 		if !ok {
-			ps := ProfileState{
+			ps := ProfileState {
 				pid   = ev.process_id,
 				tid   = ev.thread_id,
 				time  = ev.timestamp,
@@ -507,7 +603,12 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 		thread := &trace.processes[p_idx].threads[t_idx]
 
 		chunk := ChunkArgs{}
-		err := json.unmarshal_string(in_getstr(&trace.string_block, ev.args), &chunk, json.DEFAULT_SPECIFICATION, context.temp_allocator)
+		err := json.unmarshal_string(
+			in_getstr(&trace.string_block, ev.args),
+			&chunk,
+			json.DEFAULT_SPECIFICATION,
+			context.temp_allocator,
+		)
 		if err != nil {
 			post_error(trace, "Failed to parse args")
 			return false
@@ -516,10 +617,10 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 		for node in chunk.data.cpuProfile.nodes {
 			func_name := in_get(&trace.intern, &trace.string_block, node.callFrame.functionName)
 			is_other := node.callFrame.codeType == "other"
-			profile.nodes[node.id] = SampleNode{
-				id = node.id,
-				parent = node.parent,
-				name = func_name,
+			profile.nodes[node.id] = SampleNode {
+				id       = node.id,
+				parent   = node.parent,
+				name     = func_name,
 				is_other = is_other,
 			}
 		}
@@ -533,7 +634,7 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 			}
 
 			profile.time += i64(f64(delta * 1000) * trace.stamp_scale)
-			stack_top_id : i64 = 0
+			stack_top_id: i64 = 0
 			if profile.id_stack.len > 0 {
 				tmp := stack_peek_back(&profile.id_stack)
 				stack_top_id = tmp.node_id
@@ -544,7 +645,8 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 				continue
 			}
 
-			if cur_sample_node.is_other && in_getstr(&trace.string_block, cur_sample_node.name) == "(garbage collector)" {
+			if cur_sample_node.is_other &&
+			   in_getstr(&trace.string_block, cur_sample_node.name) == "(garbage collector)" {
 
 				// ugh. thanks Google. GC events are weird.
 				mem.zero(&new_event, size_of(Event))
@@ -554,7 +656,10 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 
 				_, _, e_idx := json_push_event(trace, ev.process_id, ev.thread_id, &new_event)
 
-				sample := JS_Sample{node_id = cur_sample_id, event_idx = i64(e_idx)}
+				sample := JS_Sample {
+					node_id   = cur_sample_id,
+					event_idx = i64(e_idx),
+				}
 				stack_push_back(&profile.id_stack, sample)
 			} else {
 				// changing to a new stack
@@ -569,13 +674,13 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 				}
 
 				cycle_count := 0
-				nodes_to_begin: [dynamic]i64 
+				nodes_to_begin: [dynamic]i64
 				if ancestor_idx < 0 {
 					nodes_to_begin = make([dynamic]i64, context.temp_allocator)
 					cur_node_id := cur_sample_id
 
-					find_ancestor:
-					for cur_node_id != 0 {
+
+					find_ancestor: for cur_node_id != 0 {
 						for i := profile.id_stack.len - 1; i >= 0; i -= 1 {
 							sample := profile.id_stack.arr[i]
 							if sample.node_id == cur_node_id {
@@ -615,7 +720,10 @@ process_sample :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 					new_event.timestamp = profile.time
 
 					_, _, e_idx := json_push_event(trace, ev.process_id, ev.thread_id, &new_event)
-					sample := JS_Sample{node_id = node_id, event_idx = i64(e_idx)}
+					sample := JS_Sample {
+						node_id   = node_id,
+						event_idx = i64(e_idx),
+					}
 					stack_push_back(&profile.id_stack, sample)
 				}
 			}
@@ -630,23 +738,28 @@ process_event :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 	case .Instant:
 		json_push_instant(trace, ev)
 	case .Complete:
-		new_event := Event{
-			id = ev.id,
-			args = ev.args,
-			duration = ev.duration,
+		new_event := Event {
+			id        = ev.id,
+			args      = ev.args,
+			duration  = ev.duration,
 			self_time = ev.duration,
 			timestamp = ev.timestamp,
 		}
 		json_push_event(trace, u32(ev.process_id), u32(ev.thread_id), &new_event)
 	case .Begin:
-		new_event := Event{
-			id = ev.id,
-			args = ev.args,
-			duration = -1,
+		new_event := Event {
+			id        = ev.id,
+			args      = ev.args,
+			duration  = -1,
 			timestamp = ev.timestamp,
 		}
 
-		p_idx, t_idx, e_idx := json_push_event(trace, u32(ev.process_id), u32(ev.thread_id), &new_event)
+		p_idx, t_idx, e_idx := json_push_event(
+			trace,
+			u32(ev.process_id),
+			u32(ev.thread_id),
+			&new_event,
+		)
 
 		thread := &trace.processes[p_idx].threads[t_idx]
 		stack_push_back(&thread.bande_q, e_idx)
@@ -681,7 +794,12 @@ process_event :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 	case .Metadata:
 		meta_str := in_getstr(&trace.string_block, ev.id)
 		if meta_str == "thread_name" || meta_str == "process_name" {
-			blob, err := json.parse_string(in_getstr(&trace.string_block, ev.args), json.DEFAULT_SPECIFICATION, false, context.temp_allocator)
+			blob, err := json.parse_string(
+				in_getstr(&trace.string_block, ev.args),
+				json.DEFAULT_SPECIFICATION,
+				false,
+				context.temp_allocator,
+			)
 			if err != nil {
 				post_error(trace, "Failed to parse args?")
 				return false
@@ -710,7 +828,13 @@ process_event :: proc(trace: ^Trace, jp: ^JSONParser, ev: ^TempEvent) -> bool {
 	return true
 }
 
-process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> (state: JSONState) {
+process_next_json_event :: proc(
+	trace: ^Trace,
+	jp: ^JSONParser,
+	chunk: []u8,
+) -> (
+	state: JSONState,
+) {
 	p := &trace.parser
 
 	start := real_pos(p)
@@ -730,9 +854,9 @@ process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> 
 
 	start = real_pos(p)
 
-	str_start : i64 = 0
-	primitive_start : i64 = 0
-	args_start : i64 = 0
+	str_start: i64 = 0
+	primitive_start: i64 = 0
+	args_start: i64 = 0
 	in_string := false
 	in_primitive := false
 	in_key := false
@@ -792,7 +916,7 @@ process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> 
 			depth_count -= 1
 
 			if depth_count == 1 && key_type == .Args {
-				str := string(chunk[args_start:chunk_pos(p)+1])
+				str := string(chunk[args_start:chunk_pos(p) + 1])
 
 				// skip storing args: {}
 				if len(str) > 2 {
@@ -810,8 +934,10 @@ process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> 
 				}
 				return
 			}
-		case .Colon: in_key = false
-		case .Comma: in_key = true
+		case .Colon:
+			in_key = false
+		case .Comma:
+			in_key = true
 		case .String:
 			if !in_string {
 				str_start = chunk_pos(p) + 1
@@ -832,7 +958,7 @@ process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> 
 	return
 }
 
-json_parse :: proc (trace: ^Trace, fd: os.Handle) -> bool {
+json_parse :: proc(trace: ^Trace, fd: ^os.File) -> bool {
 	p := &trace.parser
 	jp := init_json_parser()
 
@@ -880,7 +1006,12 @@ json_parse :: proc (trace: ^Trace, fd: os.Handle) -> bool {
 		#partial switch state {
 		case .PartialRead:
 			if p.pos == last_read {
-				fmt.printf("Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n", p.pos, trace.total_size, trace.total_size - p.pos)
+				fmt.printf(
+					"Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n",
+					p.pos,
+					trace.total_size,
+					trace.total_size - p.pos,
+				)
 				break hot_loop
 			} else {
 				last_read = p.pos
@@ -938,8 +1069,8 @@ json_patch_end :: proc(trace: ^Trace, p_idx, t_idx: int, e_idx: i64, end_time: i
 }
 
 json_push_instant :: proc(trace: ^Trace, event: ^TempEvent) {
-	instant := Instant{
-		id = event.id,
+	instant := Instant {
+		id        = event.id,
 		timestamp = event.timestamp,
 	}
 
@@ -968,7 +1099,15 @@ json_push_instant :: proc(trace: ^Trace, event: ^TempEvent) {
 }
 
 
-json_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Event) -> (int, int, int) {
+json_push_event :: proc(
+	trace: ^Trace,
+	process_id, thread_id: u32,
+	event: ^Event,
+) -> (
+	int,
+	int,
+	int,
+) {
 	p_idx := setup_pid(trace, process_id)
 	t_idx := setup_tid(trace, p_idx, thread_id)
 
@@ -985,7 +1124,7 @@ json_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Event
 	trace.total_max_time = max(trace.total_max_time, event.timestamp + event.duration)
 
 	append_event(&t.events, event)
-	return p_idx, t_idx, len(t.events)-1
+	return p_idx, t_idx, len(t.events) - 1
 }
 
 instant_rendersort_proc :: proc(a, b: Instant) -> bool {
@@ -1007,12 +1146,12 @@ insertion_sort_events :: proc(events: []Event, max_time: i64) {
 		j := i - 1
 
 		temp := events[i]
-		for ; j >= 0 && event_buildsort(max_time, temp, events[j]); {
-			events[j+1] = events[j]
+		for j >= 0 && event_buildsort(max_time, temp, events[j]) {
+			events[j + 1] = events[j]
 			j -= 1
 		}
 
-		events[j+1] = temp
+		events[j + 1] = temp
 	}
 }
 
@@ -1039,7 +1178,7 @@ json_process_events :: proc(trace: ^Trace) {
 			stack_clear(&ev_stack)
 			for &event, e_idx in tm.events {
 				cur_start := event.timestamp
-				cur_end   := event.timestamp + bound_duration(&event, tm.max_time)
+				cur_end := event.timestamp + bound_duration(&event, tm.max_time)
 				if ev_stack.len == 0 {
 					stack_push_back(&ev_stack, e_idx)
 				} else {
@@ -1047,7 +1186,7 @@ json_process_events :: proc(trace: ^Trace) {
 					prev_ev := tm.events[prev_e_idx]
 
 					prev_start := prev_ev.timestamp
-					prev_end   := prev_ev.timestamp + bound_duration(&prev_ev, tm.max_time)
+					prev_end := prev_ev.timestamp + bound_duration(&prev_ev, tm.max_time)
 
 					// if it fits within the parent
 					if cur_start >= prev_start && cur_end <= prev_end {
@@ -1060,7 +1199,7 @@ json_process_events :: proc(trace: ^Trace) {
 							prev_ev = tm.events[prev_e_idx]
 
 							prev_start = prev_ev.timestamp
-							prev_end   = prev_ev.timestamp + bound_duration(&prev_ev, tm.max_time)
+							prev_end = prev_ev.timestamp + bound_duration(&prev_ev, tm.max_time)
 
 							if cur_start >= prev_start && cur_end > prev_end {
 								stack_pop_back(&ev_stack)
@@ -1074,9 +1213,7 @@ json_process_events :: proc(trace: ^Trace) {
 
 				cur_depth := ev_stack.len - 1
 				if cur_depth >= len(tm.depths) {
-					non_zero_append(&tm.depths, Depth{
-						events = make([dynamic]Event),
-					})
+					non_zero_append(&tm.depths, Depth{events = make([dynamic]Event)})
 				}
 				non_zero_append(&depth_arr, cur_depth)
 			}
@@ -1084,13 +1221,16 @@ json_process_events :: proc(trace: ^Trace) {
 			for event, idx in tm.events {
 				depth := depth_arr[idx]
 
-				non_zero_append(&tm.depths[depth].events, Event{
-					id = event.id,
-					args = event.args,
-					timestamp = event.timestamp,
-					duration = event.duration,
-					self_time = event.self_time,
-				})
+				non_zero_append(
+					&tm.depths[depth].events,
+					Event {
+						id = event.id,
+						args = event.args,
+						timestamp = event.timestamp,
+						duration = event.duration,
+						self_time = event.self_time,
+					},
+				)
 			}
 			delete(depth_arr)
 		}
@@ -1117,16 +1257,17 @@ json_generate_selftimes :: proc(trace: ^Trace) {
 				}
 
 				for &ev, e_idx in depth.events {
-					depth := &tm.depths[d_idx+1]
+					depth := &tm.depths[d_idx + 1]
 					tree := &depth.tree
 
 					tree_stack := [128]int{}
 					stack_len := 0
 
 					start_time := ev.timestamp - trace.total_min_time
-					end_time := ev.timestamp + bound_duration(&ev, tm.max_time) - trace.total_min_time
+					end_time :=
+						ev.timestamp + bound_duration(&ev, tm.max_time) - trace.total_min_time
 
-					child_time : i64 = 0
+					child_time: i64 = 0
 					tree_stack[0] = 0; stack_len += 1
 					for stack_len > 0 {
 						stack_len -= 1
@@ -1147,15 +1288,18 @@ json_generate_selftimes :: proc(trace: ^Trace) {
 						if child_count <= 0 {
 							event_count := get_event_count(depth, tree_idx)
 							event_start_idx := get_event_start_idx(depth, tree_idx)
-							scan_arr := depth.events[event_start_idx:event_start_idx+event_count]
-							weight : i64 = 0
+							scan_arr := depth.events[event_start_idx:event_start_idx + event_count]
+							weight: i64 = 0
 							scan_loop: for &scan_ev in scan_arr {
 								scan_ev_start_time := scan_ev.timestamp - trace.total_min_time
 								if scan_ev_start_time < start_time {
 									continue
 								}
 
-								scan_ev_end_time := scan_ev.timestamp + bound_duration(&scan_ev, tm.max_time) - trace.total_min_time
+								scan_ev_end_time :=
+									scan_ev.timestamp +
+									bound_duration(&scan_ev, tm.max_time) -
+									trace.total_min_time
 								if scan_ev_end_time > end_time {
 									break scan_loop
 								}
@@ -1167,7 +1311,8 @@ json_generate_selftimes :: proc(trace: ^Trace) {
 						}
 
 						for i := child_count; i > 0; i -= 1 {
-							tree_stack[stack_len] = get_left_child(tree_idx) + i - 1; stack_len += 1
+							tree_stack[stack_len] =
+								get_left_child(tree_idx) + i - 1; stack_len += 1
 						}
 					}
 

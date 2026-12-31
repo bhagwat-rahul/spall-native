@@ -5,6 +5,7 @@ package main
 import "core:fmt"
 import "core:strings"
 import NS "core:sys/darwin/Foundation"
+import AppKit "vendor:darwin/AppKit"
 
 platform_pre_init :: proc() {
 	velocity_multiplier = -15
@@ -12,20 +13,20 @@ platform_pre_init :: proc() {
 platform_post_init :: proc() {
 	user_defaults := NS.UserDefaults.standardUserDefaults()
 	flag_str := NS.String.alloc()->initWithOdinString("AppleMomentumScrollSupported")
-	user_defaults->setBoolForKey(true, flag_str)
+	user_defaults->setBool(true, flag_str)
 }
 platform_dpi_hack :: proc() -> f64 {
 	return -1
 }
 
 open_file_dialog :: proc() -> (string, bool) {
-	panel := NS.OpenPanel.openPanel()
+	panel := AppKit.OpenPanel.openPanel()
 	panel->setCanChooseFiles(true)
 	panel->setResolvesAliases(true)
 	panel->setCanChooseDirectories(false)
 	panel->setAllowsMultipleSelection(false)
 
-	if panel->runModal() == .OK {
+	if panel->runModal() == AppKit.ModalResponseOK {
 		urls := panel->URLs()
 		ret_count := urls->count()
 		if ret_count != 1 {
@@ -41,7 +42,8 @@ open_file_dialog :: proc() -> (string, bool) {
 
 foreign import abi "system:c++abi"
 foreign abi {
-	@(link_name="__cxa_demangle") _cxa_demangle :: proc(name: rawptr, out_buf: rawptr, len: rawptr, status: rawptr) -> cstring ---
+	@(link_name = "__cxa_demangle")
+	_cxa_demangle :: proc(name: rawptr, out_buf: rawptr, len: rawptr, status: rawptr) -> cstring ---
 }
 
 demangle_symbol :: proc(name: string, tmp_buffer: []u8) -> (string, bool) {
@@ -49,7 +51,7 @@ demangle_symbol :: proc(name: string, tmp_buffer: []u8) -> (string, bool) {
 
 	buffer_size := len(tmp_buffer)
 
-	status : i32 = 0
+	status: i32 = 0
 	ret_str := _cxa_demangle(rawptr(name_cstr), raw_data(tmp_buffer), &buffer_size, &status)
 	if status == -2 {
 		return name, true
@@ -60,4 +62,4 @@ demangle_symbol :: proc(name: string, tmp_buffer: []u8) -> (string, bool) {
 	return string(ret_str), true
 }
 
-supports_sampling :: proc() -> (ok: bool) { return false }
+supports_sampling :: proc() -> (ok: bool) {return false}

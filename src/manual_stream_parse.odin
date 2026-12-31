@@ -1,10 +1,10 @@
 package main
 
 import "core:fmt"
-import "core:strings"
-import "core:slice"
 import "core:mem"
 import "core:os"
+import "core:slice"
+import "core:strings"
 import "formats:spall_fmt"
 
 ms_v1_get_next_event :: proc(trace: ^Trace, chunk: []u8, temp_ev: ^TempEvent) -> BinaryState {
@@ -30,8 +30,13 @@ ms_v1_get_next_event :: proc(trace: ^Trace, chunk: []u8, temp_ev: ^TempEvent) ->
 			return .PartialRead
 		}
 
-		name := string(data_start[event_sz:event_sz+i64(event.name_len)])
-		args := string(data_start[event_sz+i64(event.name_len):event_sz+i64(event.name_len)+i64(event.args_len)])
+		name := string(data_start[event_sz:event_sz + i64(event.name_len)])
+		args := string(
+			data_start[event_sz +
+			i64(event.name_len):event_sz +
+			i64(event.name_len) +
+			i64(event.args_len)],
+		)
 
 		temp_ev.type = .Begin
 		temp_ev.timestamp = i64(event.time)
@@ -53,7 +58,7 @@ ms_v1_get_next_event :: proc(trace: ^Trace, chunk: []u8, temp_ev: ^TempEvent) ->
 		temp_ev.timestamp = i64(event.time)
 		temp_ev.thread_id = event.tid
 		temp_ev.process_id = event.pid
-		
+
 		p.pos += event_sz
 		return .EventRead
 	case .Pad_Skip:
@@ -74,7 +79,16 @@ ms_v1_get_next_event :: proc(trace: ^Trace, chunk: []u8, temp_ev: ^TempEvent) ->
 	return .PartialRead
 }
 
-ms_v1_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Event) -> (int, int, int, bool) {
+ms_v1_push_event :: proc(
+	trace: ^Trace,
+	process_id, thread_id: u32,
+	event: ^Event,
+) -> (
+	int,
+	int,
+	int,
+	bool,
+) {
 	p_idx := setup_pid(trace, process_id)
 	t_idx := setup_tid(trace, p_idx, thread_id)
 
@@ -84,9 +98,15 @@ ms_v1_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Even
 	t := &p.threads[t_idx]
 	t.min_time = min(t.min_time, event.timestamp)
 	if t.max_time > event.timestamp {
-		post_error(trace, 
-			"Woah, time-travel? You just had a begin event that started before a previous one; [pid: %d, tid: %d, name: %s, event: %v, event_count: %d]", 
-			process_id, thread_id, in_getstr(&trace.string_block, event.id), event, trace.event_count)
+		post_error(
+			trace,
+			"Woah, time-travel? You just had a begin event that started before a previous one; [pid: %d, tid: %d, name: %s, event: %v, event_count: %d]",
+			process_id,
+			thread_id,
+			in_getstr(&trace.string_block, event.id),
+			event,
+			trace.event_count,
+		)
 		return 0, 0, 0, false
 	}
 	t.max_time = event.timestamp + event.duration
@@ -95,7 +115,7 @@ ms_v1_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Even
 	trace.total_max_time = max(trace.total_max_time, event.timestamp + event.duration)
 
 	if int(t.current_depth) >= len(t.depths) {
-		depth := Depth{
+		depth := Depth {
 			events = make([dynamic]Event),
 		}
 		non_zero_append(&t.depths, depth)
@@ -105,10 +125,10 @@ ms_v1_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Even
 	t.current_depth += 1
 	append_event(&depth.events, event)
 
-	return p_idx, t_idx, len(depth.events)-1, true
+	return p_idx, t_idx, len(depth.events) - 1, true
 }
 
-ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
+ms_v1_parse :: proc(trace: ^Trace, fd: ^os.File, header_size: i64) -> bool {
 	temp_ev := TempEvent{}
 	ev := Event{}
 	p := &trace.parser
@@ -130,7 +150,12 @@ ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 		#partial switch state {
 		case .PartialRead:
 			if p.pos == last_read {
-				fmt.printf("Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n", p.pos, trace.total_size, trace.total_size - p.pos)
+				fmt.printf(
+					"Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n",
+					p.pos,
+					trace.total_size,
+					trace.total_size - p.pos,
+				)
 				break load_loop
 			} else {
 				last_read = p.pos
@@ -158,7 +183,12 @@ ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 			ev.self_time = 0
 			ev.timestamp = temp_ev.timestamp
 
-			p_idx, t_idx, e_idx, ok := ms_v1_push_event(trace, temp_ev.process_id, temp_ev.thread_id, &ev)
+			p_idx, t_idx, e_idx, ok := ms_v1_push_event(
+				trace,
+				temp_ev.process_id,
+				temp_ev.thread_id,
+				&ev,
+			)
 			if !ok {
 				return false
 			}
@@ -235,7 +265,12 @@ ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 	return true
 }
 
-ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, thread: ^Thread) -> BinaryState {
+ms_v2_parse_next_event :: proc(
+	trace: ^Trace,
+	chunk: []u8,
+	process: ^Process,
+	thread: ^Thread,
+) -> BinaryState {
 	p := &trace.parser
 
 	header_sz := i64(size_of(u64))
@@ -258,21 +293,32 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 			return .PartialRead
 		}
 
-		name := string(data_start[event_sz:event_sz+i64(event.name_len)])
-		args := string(data_start[event_sz+i64(event.name_len):event_sz+i64(event.name_len)+i64(event.args_len)])
+		name := string(data_start[event_sz:event_sz + i64(event.name_len)])
+		args := string(
+			data_start[event_sz +
+			i64(event.name_len):event_sz +
+			i64(event.name_len) +
+			i64(event.args_len)],
+		)
 
-		ev := Event{
-			id = in_get(&trace.intern, &trace.string_block, name),
-			args = in_get(&trace.intern, &trace.string_block, args),
-			duration = -1,
+		ev := Event {
+			id        = in_get(&trace.intern, &trace.string_block, name),
+			args      = in_get(&trace.intern, &trace.string_block, args),
+			duration  = -1,
 			self_time = 0,
 			timestamp = max(i64(event.time), thread.zero_patchup),
 		}
 
 		if thread.max_time > ev.timestamp {
-			post_error(trace, 
-				"Woah, time-travel? You just had a begin event that started before a previous one; [pid: %d, tid: %d, name: %s, event: %v, event_count: %d]", 
-				0, thread.id, in_getstr(&trace.string_block, ev.id), ev, trace.event_count)
+			post_error(
+				trace,
+				"Woah, time-travel? You just had a begin event that started before a previous one; [pid: %d, tid: %d, name: %s, event: %v, event_count: %d]",
+				0,
+				thread.id,
+				in_getstr(&trace.string_block, ev.id),
+				ev,
+				trace.event_count,
+			)
 			return .Failure
 		}
 
@@ -284,7 +330,7 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 		trace.total_max_time = max(trace.total_max_time, ev.timestamp)
 
 		if thread.current_depth >= len(thread.depths) {
-			depth := Depth{
+			depth := Depth {
 				events = make([dynamic]Event),
 			}
 			non_zero_append(&thread.depths, depth)
@@ -294,7 +340,7 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 		thread.current_depth += 1
 		append_event(&depth.events, &ev)
 
-		ev_idx := len(depth.events)-1
+		ev_idx := len(depth.events) - 1
 		stack_push_back(&thread.bande_q, ev_idx)
 		trace.event_count += 1
 
@@ -332,7 +378,7 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 				pev.self_time += jev.duration
 			}
 		}
-		
+
 		p.pos += event_sz
 		return .EventRead
 	case .Pad_Skip:
@@ -344,7 +390,8 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 
 		p.pos += event_sz + i64(event.size)
 		return .EventRead
-	case .Name_Thread: fallthrough
+	case .Name_Thread:
+		fallthrough
 	case .Name_Process:
 		event_sz := i64(size_of(spall_fmt.Name_Container))
 		if chunk_pos(p) + event_sz > i64(len(chunk)) {
@@ -356,7 +403,7 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 			return .PartialRead
 		}
 
-		raw_name := string(data_start[event_sz:event_sz+i64(event.name_len)])
+		raw_name := string(data_start[event_sz:event_sz + i64(event.name_len)])
 		name := in_get(&trace.intern, &trace.string_block, raw_name)
 
 		#partial switch type {
@@ -376,7 +423,11 @@ ms_v2_parse_next_event :: proc(trace: ^Trace, chunk: []u8, process: ^Process, th
 	return .PartialRead
 }
 
-ms_v2_get_next_buffer :: proc(trace: ^Trace, chunk: []u8, buffer_header: ^spall_fmt.Manual_Buffer_Header) -> BinaryState {
+ms_v2_get_next_buffer :: proc(
+	trace: ^Trace,
+	chunk: []u8,
+	buffer_header: ^spall_fmt.Manual_Buffer_Header,
+) -> BinaryState {
 	p := &trace.parser
 
 	if chunk_pos(p) + size_of(spall_fmt.Manual_Buffer_Header) > i64(len(chunk)) {
@@ -391,7 +442,7 @@ ms_v2_get_next_buffer :: proc(trace: ^Trace, chunk: []u8, buffer_header: ^spall_
 	return .EventRead
 }
 
-ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
+ms_v2_parse :: proc(trace: ^Trace, fd: ^os.File, header_size: i64) -> bool {
 	buffer_header := spall_fmt.Manual_Buffer_Header{}
 	p := &trace.parser
 
@@ -412,7 +463,12 @@ ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 		#partial switch state {
 		case .PartialRead:
 			if p.pos == last_read {
-				fmt.printf("Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n", p.pos, trace.total_size, trace.total_size - p.pos)
+				fmt.printf(
+					"Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n",
+					p.pos,
+					trace.total_size,
+					trace.total_size - p.pos,
+				)
 				break buffer_loop
 			} else {
 				last_read = p.pos
@@ -444,7 +500,12 @@ ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 			#partial switch state {
 			case .PartialRead:
 				if p.pos == last_read {
-					fmt.printf("Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n", p.pos, trace.total_size, trace.total_size - p.pos)
+					fmt.printf(
+						"Invalid trailing data? dropping from [%d -> %d] (%d bytes)\n",
+						p.pos,
+						trace.total_size,
+						trace.total_size - p.pos,
+					)
 					break buffer_loop
 				} else {
 					last_read = p.pos
